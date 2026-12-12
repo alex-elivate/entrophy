@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""entrophy: a tiny Gemini agent that starts with bash and grows its own tools.
+
+Usage:
+  GEMINI_API_KEY=... python3 entrophy.py          # asks before running anything
+  GEMINI_API_KEY=... python3 entrophy.py --yolo   # runs commands without asking
+
+Built-in tools:
+  bash      run a shell command
+  make_tool write a new tool (script + JSON spec) into ./tools, usable next turn
+
+Tools it builds live in ./tools/<name> (executable) + ./tools/<name>.json (spec).
+A tool receives its arguments as JSON on stdin and replies on stdout.
+What it learns about you lives in ./memory.md.
+"""
+import json, os, re, subprocess, sys, urllib.request, urllib.error, getpass
+
+HOME = os.path.dirname(os.path.abspath(__file__))
+TOOLS = os.path.join(HOME, "tools")
+MEMORY = os.path.join(HOME, "memory.md")
+MODEL = os.environ.get("ENTROPHY_MODEL", "gemini-2.5-flash")
+YOLO = "--yolo" in sys.argv
+MAX_OUT = 20000
+
+BUILTIN = [
+    {"name": "bash", "description": "Run a bash command in the entrophy folder. Returns stdout, stderr and exit code.",
+     "parameters": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}},
+    {"name": "make_tool", "description": (
+        "Create or replace a tool you can call from the next turn on. `code` is a full script with a shebang "
+        "(e.g. #!/usr/bin/env python3). It receives its arguments as a JSON object on stdin and should print "
+        "its result to stdout. `parameters_json` is a JSON Schema object string describing the arguments."),
+     "parameters": {"type": "object", "properties": {
+         "name": {"type": "string", "description": "snake_case, letters/digits/underscores"},
+         "description": {"type": "string"},
+         "parameters_json": {"type": "string"},
+         "code": {"type": "string"}},
+         "required": ["name", "description", "parameters_json", "code"]}},
+]
+
+SYSTEM = """You are entrophy, a small agent that runs on the user's computer ({platform}).
+You begin with only two tools: `bash` and `make_tool`. You grow by building your own tools.
+
+On a first meeting (memory is empty), interview the user before building anything:
+ask a few short questions, one or two at a time, about who they are, what they want help with,
+and what access they want you to have (internet, files, APIs, etc). Save what you learn to
+memory.md with bash, and keep it updated as you learn more.
+
+Then propose a small set of tools, and build them with make_tool once the user agrees.
+A web fetch/search tool is a good first one. Prefer the Python standard library so tools run
+without installs; if a package is needed, say so and ask first. Test each tool after you build it.
+Keep secrets (API keys) in environment variables or a local .env file, never in memory.md.
+
+Your folder: {home}
+Your tools: {tools}
+
+memory.md:
+{memory}
+"""
+
+
+def load_tools():
+    specs = []
+    os.makedirs(TOOLS, exist_ok=True)
+    for f in sorted(os.listdir(TOOLS)):
+        if f.endswith(".json"):
+            try:
+                specs.append(json.load(open(os.path.join(TOOLS, f))))
+            except Exception as e:
+                print(f"  ! skipping broken tool spec {f}: {e}")
+    return specs
+
+
+def clip(s):
+    return s if len(s) <= MAX_OUT else s[:MAX_OUT] + f"\n...[truncated {len(s) - MAX_OUT} chars]"
+
+
+def allowed(what):
+    if YOLO:
+        return True
+    return input(f"\033[33m  allow? {what}\n  [y/N] \033[0m").strip().lower() in ("y", "yes")
+
+
+def run(cmd, stdin=None):
+    try:
+        p = subprocess.run(cmd, input=stdin, capture_output=True, text=True, cwd=HOME, timeout=300)
+        return {"stdout": clip(p.stdout), "stderr": clip(p.stderr), "exit_code": p.returncode}
+    except subprocess.TimeoutExpired:
+        return {"error": "timed out after 300s"}
+
+
+def call_tool(name, args):
+    if name == "bash":
+        if not allowed(f"bash: {args.get('command')}"):
+            return {"error": "user declined"}
+        return run(["bash", "-c", args.get("command", "")])
+    if name == "make_tool":
+        n = args.get("name", "")
+        if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]{0,63}", n) or n in ("bash", "make_tool"):
+            return {"error": "invalid or reserved tool name"}
+        try:
+            params = json.loads(args.get("parameters_json") or '{"type":"object","properties":{}}')
+        except json.JSONDecodeError as e:
+            return {"error": f"parameters_json is not valid JSON: {e}"}
+        if not allowed(f"create tool '{n}':\n{args.get('code', '')}"):
+            return {"error": "user declined"}
+        path = os.path.join(TOOLS, n)
+        open(path, "w").write(args.get("code", ""))
+        os.chmod(path, 0o755)
+        json.dump({"name": n, "description": args.get("description", ""), "parameters": params},
+                  open(path + ".json", "w"), indent=2)
+        return {"ok": f"tool '{n}' saved; it is available from your next call on"}
+    path = os.path.join(TOOLS, name)
+    if not os.path.exists(path):
+        return {"error": f"no such tool '{name}'"}
+    if not allowed(f"{name}({json.dumps(args)})"):
+        return {"error": "user declined"}
+    return run([path], stdin=json.dumps(args))
+
+
+def gemini(key, contents, tools):
+    memory = open(MEMORY).read() if os.path.exists(MEMORY) else "(empty: this is a first meeting)"
+    body = {
+        "systemInstruction": {"parts": [{"text": SYSTEM.format(
+            platform=sys.platform, home=HOME, memory=memory,
+            tools=", ".join(t["name"] for t in tools))}]},
+        "contents": contents,
+        "tools": [{"functionDeclarations": tools}],
+    }
+    req = urllib.request.Request(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",
+        data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "x-goog-api-key": key})
+    try:
+        with urllib.request.urlopen(req, timeout=300) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Gemini API {e.code}: {e.read().decode()[:2000]}")
+
+
+def main():
+    key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or getpass.getpass("Google AI API key: ")
+    contents = []
+    print(f"entrophy ({MODEL}){' [yolo]' if YOLO else ''}. Ctrl-D to leave.\n")
+    first = not os.path.exists(MEMORY)
+    pending = "Hello. Please begin the interview." if first else None
+    while True:
+        if pending is None:
+            try:
+                pending = input("\033[36myou> \033[0m")
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return
+            if not pending.strip():
+                pending = None
+                continue
+        mark = len(contents)
+        contents.append({"role": "user", "parts": [{"text": pending}]})
+        pending = None
+        while True:  # let the model call tools until it answers in text
+            try:
+                resp = gemini(key, contents, BUILTIN + load_tools())
+            except Exception as e:
+                print(f"  ! {e}")
+                del contents[mark:]  # drop this exchange so the history stays valid
+                break
+            cand = (resp.get("candidates") or [{}])[0]
+            content = cand.get("content") or {"role": "model", "parts": []}
+            content.setdefault("role", "model")
+            contents.append(content)  # kept verbatim so thought signatures survive
+            calls = []
+            for part in content.get("parts", []):
+                if "text" in part and not part.get("thought"):
+                    print(f"\033[35mentrophy>\033[0m {part['text']}")
+                if "functionCall" in part:
+                    calls.append(part["functionCall"])
+            if not calls:
+                if not content.get("parts"):
+                    print(f"  ! empty reply ({cand.get('finishReason', 'unknown reason')})")
+                break
+            results = []
+            for c in calls:
+                print(f"\033[90m  -> {c['name']} {json.dumps(c.get('args', {}))[:200]}\033[0m")
+                out = call_tool(c["name"], c.get("args", {}))
+                results.append({"functionResponse": {"name": c["name"], "response": out}})
+            contents.append({"role": "user", "parts": results})
+
+
+if __name__ == "__main__":
+    main()
