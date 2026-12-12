@@ -23,6 +23,7 @@ except ImportError:
 LAUNCHER = globals().get("ENTROPHY") or {}  # set by entrophy.py
 HOME = LAUNCHER.get("home") or os.environ.get("ENTROPHY_HOME") or os.path.dirname(os.path.abspath(__file__))
 AGENT_FILE = LAUNCHER.get("agent_file") or os.path.abspath(__file__)
+LAUNCHER_FILE = LAUNCHER.get("launcher") or "entrophy.py"
 REPAIR = LAUNCHER.get("repair")
 TOOLS = os.path.join(HOME, "tools")
 MEMORY = os.path.join(HOME, "memory.md")
@@ -66,7 +67,7 @@ before installing. Good defaults:
   pypdf (reading PDFs), python-dateutil (parsing dates).
 Install only into the project environment, never system-wide:
   create it once with `python3 -m venv {home}/.venv`, install with
-  `{home}/.venv/bin/pip install <package>`, and add each package with its version to
+  `{home}/.venv/bin/python -m pip install <package>`, and add each package with its version to
   {home}/requirements.txt. Python is currently: {python}.
 The launcher uses .venv for you and your tools when it exists, so `#!/usr/bin/env python3`
 tools see the packages. New packages apply to tools right away, and to your own code
@@ -81,8 +82,14 @@ Test scripts by passing input through arguments, files or pipes. Each run is lim
 To ask the user something, just reply in text and wait for their answer.
 
 Your own code is {agent}. You may improve it when the user asks; changes apply on the next start.
-After any edit, check it with `python3 -m py_compile {agent}`. Never edit entrophy.py: it is
-the launcher that recovers you if your code breaks (`python3 entrophy.py --recover`).
+Make small edits that keep what is already there; never rewrite it from scratch or from an older
+copy, because that loses features you built earlier. After any edit, check it with
+`python3 -m py_compile {agent}`.
+Your folder is not a git repository. Never use git, `git checkout` or a downloaded copy to undo
+changes to {agent}. To undo, use your saved working versions:
+  `python3 {launcher} --list` shows them, `python3 {launcher} --restore N` goes back to one
+  (the replaced version is backed up). Tell the user before you restore.
+Never edit {launcher}: it is the launcher that recovers you if your code breaks.
 
 Your folder: {home}
 Your tools: {tools}
@@ -98,7 +105,8 @@ Your live code at {agent} is broken:
 
 Find the cause with bash, fix {agent} with small, careful edits, keeping the user's intended
 changes where you can. Check it with `python3 -m py_compile {agent}` and, for crashes at startup,
-`python3 -c "import runpy; runpy.run_path('{agent}')" </dev/null`. Never edit entrophy.py.
+`python3 -c "import runpy; runpy.run_path('{agent}')" </dev/null`. Never edit {launcher}.
+Saved working versions: `python3 {launcher} --list`. Never use git on {agent}.
 Commands run without a terminal and are limited to {timeout}s. Explain what you changed.
 Your folder: {home}
 """
@@ -181,7 +189,7 @@ def call_tool(name, args):
 
 def gemini(key, contents, tools):
     memory = open(MEMORY).read() if os.path.exists(MEMORY) else "(empty: this is a first meeting)"
-    fields = dict(platform=sys.platform, home=HOME, python=sys.executable, memory=memory, timeout=TIMEOUT, agent=AGENT_FILE,
+    fields = dict(platform=sys.platform, home=HOME, python=sys.executable, launcher=LAUNCHER_FILE, memory=memory, timeout=TIMEOUT, agent=AGENT_FILE,
                   error=REPAIR, tools=", ".join(t["name"] for t in tools))
     body = {
         "systemInstruction": {"parts": [{"text": (REPAIR_SYSTEM if REPAIR else SYSTEM).format(**fields)}]},

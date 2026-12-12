@@ -20,28 +20,38 @@ echo 'GEMINI_API_KEY=your-key' > .env   # or export it, or paste it when asked
 python3 entrophy.py
 ```
 
-The launcher reads `.env` from the entrophy folder at startup. Any `KEY=value` line works,
-including the options below. Values already set in your shell take priority. `.env` is git-ignored.
+The launcher reads `.env` from this folder and from the agent's home folder at startup. Any
+`KEY=value` line works, including the options below. Values already set in your shell take priority.
+`.env` is git-ignored.
+
+On first run the launcher copies the agent into its home folder, `~/.entrophy` (set
+`ENTROPHY_HOME` to use another folder). Everything the agent changes or builds lives there:
+its own `agent.py`, `memory.md`, `tools/`, `.venv/` and saved versions. This project folder stays
+exactly as it is in git, so `git pull` never collides with the agent's changes. If you used an older
+version that kept these files in the project folder, the first run moves them over.
 
 | Option | What it does |
 | --- | --- |
 | `--yolo` | Run commands and tools without asking first |
+| `--list` | List saved working versions of the agent |
+| `--restore N` | Go back to version N from `--list` (0 is the starting version) |
 | `--recover` | Restore or repair the agent after it breaks its own code (see below) |
 | `ENTROPHY_MODEL` | Gemini model to use (default `gemini-3.5-flash-lite`) |
 | `ENTROPHY_TIMEOUT` | Seconds a command or tool may run before it is stopped (default 120) |
+| `ENTROPHY_HOME` | The agent's home folder (default `~/.entrophy`) |
 
-Delete `memory.md` to start over with a fresh interview.
+To start over completely, delete the home folder. To redo only the interview, delete `memory.md` in it.
 
 ## Python packages
 
 When the agent proposes a tool, it also recommends packages that make the tool simpler or more
 reliable, such as `httpx`, `beautifulsoup4` or `ddgs`, and asks before installing them.
 
-Packages go into a virtual environment at `.venv/` in the entrophy folder, never into your system
-Python. The agent records them in `requirements.txt`. When `.venv/` exists, the launcher runs the
+Packages go into a virtual environment at `.venv/` in the agent's home folder, never into your
+system Python. The agent records them in `requirements.txt`. When `.venv/` exists, the launcher runs the
 agent and its tools with it.
 
-- To rebuild the environment on another machine: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
+- To rebuild the environment on another machine, in the home folder: `python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt`
 - To start over: delete `.venv/`.
 
 ## Safety
@@ -54,12 +64,22 @@ Read what it asks to run. Use `--yolo` only in a throwaway environment such as a
 
 The project has two Python files:
 
-- `agent.py`: the agent. It may edit this file to add features.
+- `agent.py`: the starting agent. The launcher copies it to the home folder, and the agent may
+  edit that copy to add features.
 - `entrophy.py`: a small launcher that the agent is told never to edit.
 
-Each time `agent.py` starts and gets a reply from Gemini, the launcher keeps a copy of it in
-`.entrophy/good/` (the last 10 versions). If the agent breaks `agent.py`, the launcher shows the
-error. Run:
+Each time the agent starts and gets a reply from Gemini, the launcher keeps a copy of it in
+`versions/good/` in the home folder (the last 10 versions). The agent is told to undo its own
+changes with these versions, never with git.
+
+To go back to an earlier version yourself:
+
+```bash
+python3 entrophy.py --list
+python3 entrophy.py --restore 2
+```
+
+If the agent breaks its code so badly that it crashes, the launcher shows the error. Run:
 
 ```bash
 python3 entrophy.py --recover
@@ -67,17 +87,17 @@ python3 entrophy.py --recover
 
 You get a menu with three options:
 
-1. **Restore** the last working copy. Your broken `agent.py` is saved in `.entrophy/` first.
+1. **Restore** the last working copy. The broken one is saved in `versions/` first.
 2. **Repair**: start the last working copy with a minimal prompt that contains the error, so it can
-   fix the broken `agent.py` and keep the new features where it can.
+   fix the broken agent and keep the new features where it can.
 3. **Show what changed** between the working copy and the broken one.
 
-With no saved copies, recovery uses the version in git. If `entrophy.py` itself gets changed,
-`git checkout entrophy.py` puts it back.
+With no saved copies, recovery uses the starting version from this project. If `entrophy.py` itself
+gets changed, `git checkout entrophy.py` puts it back.
 
 ## How tools work
 
-Each tool is two files in `tools/`:
+Each tool is two files in `tools/` in the home folder:
 
 - `tools/<name>`: any executable script. It gets its arguments as a JSON object on stdin and prints its result to stdout.
 - `tools/<name>.json`: the tool's spec, which Gemini sees.
@@ -110,8 +130,6 @@ with urllib.request.urlopen(args["url"], timeout=30) as r:
 ```
 
 Then run `chmod +x tools/fetch_url`.
-
-`memory.md`, `tools/` and `.env` are git-ignored, so your agent's memory and tools stay local.
 
 ## Contributing
 
