@@ -5,7 +5,9 @@ A tiny agent that starts with one real tool (`bash`) and builds the rest itself.
 On first run it interviews you, saves what it learns to `memory.md`, then proposes tools
 (web fetch, search, whatever you need) and writes them into `tools/`.
 
-It is one Python file with no dependencies. It talks to Google's Gemini API.
+It can also rewrite its own code, and it can recover when it breaks itself.
+
+It has no dependencies beyond Python and talks to Google's Gemini API.
 
 ## Run
 
@@ -21,6 +23,7 @@ python3 entrophy.py
 | Option | What it does |
 | --- | --- |
 | `--yolo` | Run commands and tools without asking first |
+| `--recover` | Restore or repair the agent after it breaks its own code (see below) |
 | `ENTROPHY_MODEL` | Gemini model to use (default `gemini-3.5-flash-lite`) |
 | `ENTROPHY_TIMEOUT` | Seconds a command or tool may run before it is stopped (default 120) |
 
@@ -31,6 +34,31 @@ Delete `memory.md` to start over with a fresh interview.
 entrophy runs shell commands and code it writes itself on your machine, with your permissions.
 By default it shows you every command, every new tool's code, and every tool call, and waits for `y`.
 Read what it asks to run. Use `--yolo` only in a throwaway environment such as a container or VM.
+
+## When it breaks itself
+
+The project has two Python files:
+
+- `agent.py`: the agent. It may edit this file to add features.
+- `entrophy.py`: a small launcher that the agent is told never to edit.
+
+Each time `agent.py` starts and gets a reply from Gemini, the launcher keeps a copy of it in
+`.entrophy/good/` (the last 10 versions). If the agent breaks `agent.py`, the launcher shows the
+error. Run:
+
+```bash
+python3 entrophy.py --recover
+```
+
+You get a menu with three options:
+
+1. **Restore** the last working copy. Your broken `agent.py` is saved in `.entrophy/` first.
+2. **Repair**: start the last working copy with a minimal prompt that contains the error, so it can
+   fix the broken `agent.py` and keep the new features where it can.
+3. **Show what changed** between the working copy and the broken one.
+
+With no saved copies, recovery uses the version in git. If `entrophy.py` itself gets changed,
+`git checkout entrophy.py` puts it back.
 
 ## How tools work
 
