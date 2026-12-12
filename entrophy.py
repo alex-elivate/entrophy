@@ -96,7 +96,7 @@ def run_agent(path, **env):
         if not env["repair"]:
             write(LAST_ERROR, err)
         print(f"\n{err}\nentrophy crashed.", file=sys.stderr)
-        if not env["repair"] and sys.stdin.isatty() and ask("Open recovery? [Y/n] ") in ("", "y", "yes"):
+        if not env["repair"] and sys.stdin.isatty() and ask("Open recovery? [y/N] ") in ("y", "yes"):
             recover()
         else:
             print("Run `python3 entrophy.py --recover` to restore or repair agent.py.", file=sys.stderr)
@@ -152,7 +152,7 @@ def recover():
         choice = ask("\n  1) restore it (your current agent.py is backed up first)\n"
                        "  2) repair: run the working version with a minimal prompt to fix agent.py\n"
                        "  3) show what changed\n"
-                       "  q) quit\n> ")
+                       "  q) quit without changing anything (also Enter, exit, Ctrl-D)\n> ")
         if choice == "1":
             backup = os.path.join(STATE, time.strftime("broken-%Y%m%d-%H%M%S.py"))
             write(backup, current)
@@ -174,8 +174,11 @@ def recover():
         if choice == "3":
             diff = difflib.unified_diff(good.splitlines(), current.splitlines(), "working", "agent.py", lineterm="")
             print("\n".join(diff) or "(no differences)")
-        elif choice in ("q", "quit", ""):
+        elif choice in ("q", "quit", "exit", "/exit", "/quit", ""):
+            print("No changes made.")
             return
+        else:
+            print(f"Unknown choice {choice!r}. Type 1, 2, 3 or q.")
 
 
 if __name__ == "__main__":
