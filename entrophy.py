@@ -13,7 +13,11 @@ Tools it builds live in ./tools/<name> (executable) + ./tools/<name>.json (spec)
 A tool receives its arguments as JSON on stdin and replies on stdout.
 What it learns about you lives in ./memory.md.
 """
-import json, os, re, subprocess, sys, urllib.request, urllib.error, getpass
+import json, os, re, signal, subprocess, sys, urllib.request, urllib.error, getpass
+try:
+    import readline  # arrow keys and history at the prompt
+except ImportError:
+    pass
 
 HOME = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.join(HOME, "tools")
@@ -21,6 +25,7 @@ MEMORY = os.path.join(HOME, "memory.md")
 MODEL = os.environ.get("ENTROPHY_MODEL", "gemini-3.5-flash-lite")
 YOLO = "--yolo" in sys.argv
 MAX_OUT = 20000
+TIMEOUT = int(os.environ.get("ENTROPHY_TIMEOUT", "120"))
 
 BUILTIN = [
     {"name": "bash", "description": "Run a bash command in the entrophy folder. Returns stdout, stderr and exit code.",
@@ -49,6 +54,11 @@ Then propose a small set of tools, and build them with make_tool once the user a
 A web fetch/search tool is a good first one. Prefer the Python standard library so tools run
 without installs; if a package is needed, say so and ask first. Test each tool after you build it.
 Keep secrets (API keys) in environment variables or a local .env file, never in memory.md.
+
+Commands and tools run without a terminal: stdin is empty and nobody can type into them.
+Never run interactive programs (input prompts, REPLs, editors, pagers, servers that wait forever).
+Test scripts by passing input through arguments, files or pipes. Each run is limited to {timeout}s.
+To ask the user something, just reply in text and wait for their answer.
 
 Your folder: {home}
 Your tools: {tools}
@@ -80,12 +90,23 @@ def allowed(what):
     return input(f"\033[33m  allow? {what}\n  [y/N] \033[0m").strip().lower() in ("y", "yes")
 
 
-def run(cmd, stdin=None):
+def run(cmd, stdin=""):
+    # Own process group and no terminal: interactive programs get EOF instead of hanging,
+    # and a timeout or Ctrl-C kills everything the command started.
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, cwd=HOME, start_new_session=True)
     try:
-        p = subprocess.run(cmd, input=stdin, capture_output=True, text=True, cwd=HOME, timeout=300)
-        return {"stdout": clip(p.stdout), "stderr": clip(p.stderr), "exit_code": p.returncode}
-    except subprocess.TimeoutExpired:
-        return {"error": "timed out after 300s"}
+        out, err = p.communicate(stdin, timeout=TIMEOUT)
+        return {"stdout": clip(out), "stderr": clip(err), "exit_code": p.returncode}
+    except (subprocess.TimeoutExpired, KeyboardInterrupt) as e:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        out, err = p.communicate()
+        why = f"timed out after {TIMEOUT}s" if isinstance(e, subprocess.TimeoutExpired) else "stopped by the user (Ctrl-C)"
+        print(f"  ! {why}")
+        return {"error": why, "stdout": clip(out), "stderr": clip(err)}
 
 
 def call_tool(name, args):
@@ -121,7 +142,7 @@ def gemini(key, contents, tools):
     memory = open(MEMORY).read() if os.path.exists(MEMORY) else "(empty: this is a first meeting)"
     body = {
         "systemInstruction": {"parts": [{"text": SYSTEM.format(
-            platform=sys.platform, home=HOME, memory=memory,
+            platform=sys.platform, home=HOME, memory=memory, timeout=TIMEOUT,
             tools=", ".join(t["name"] for t in tools))}]},
         "contents": contents,
         "tools": [{"functionDeclarations": tools}],

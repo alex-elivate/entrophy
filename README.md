@@ -22,6 +22,7 @@ python3 entrophy.py
 | --- | --- |
 | `--yolo` | Run commands and tools without asking first |
 | `ENTROPHY_MODEL` | Gemini model to use (default `gemini-3.5-flash-lite`) |
+| `ENTROPHY_TIMEOUT` | Seconds a command or tool may run before it is stopped (default 120) |
 
 Delete `memory.md` to start over with a fresh interview.
 
