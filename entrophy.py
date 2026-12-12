@@ -9,7 +9,7 @@ is told never to edit it, so it can always bring back a working agent.
 
 Each time agent.py starts and gets a reply from Gemini, a copy is kept in .entrophy/good/.
 """
-import difflib, glob, os, runpy, subprocess, sys, time, traceback
+import difflib, glob, os, subprocess, sys, time, traceback
 
 HOME = os.path.dirname(os.path.abspath(__file__))
 AGENT = os.path.join(HOME, "agent.py")
@@ -66,9 +66,14 @@ def mark_good():
 
 def run_agent(path, **env):
     env = {"home": HOME, "agent_file": AGENT, "mark_good": mark_good, "repair": None, **env}
-    sys.argv[0] = path
+    # Run the agent's code in this process without changing sys.argv[0], so an agent that
+    # restarts itself with os.execv(sys.executable, [sys.executable] + sys.argv) comes back
+    # through this launcher instead of running its file directly.
+    sys.argv[0] = os.path.abspath(__file__)
+    os.environ["ENTROPHY_HOME"] = HOME
     try:
-        runpy.run_path(path, init_globals={"ENTROPHY": env}, run_name="__main__")
+        code = compile(read(path), path, "exec")
+        exec(code, {"__name__": "__main__", "__file__": path, "__builtins__": __builtins__, "ENTROPHY": env})
     except (SystemExit, KeyboardInterrupt):
         raise
     except BaseException:
@@ -76,7 +81,7 @@ def run_agent(path, **env):
         if not env["repair"]:
             write(LAST_ERROR, err)
         print(f"\n{err}\nentrophy crashed.", file=sys.stderr)
-        if not env["repair"] and sys.stdin.isatty() and input("Open recovery? [Y/n] ").strip().lower() in ("", "y", "yes"):
+        if not env["repair"] and sys.stdin.isatty() and ask("Open recovery? [Y/n] ") in ("", "y", "yes"):
             recover()
         else:
             print("Run `python3 entrophy.py --recover` to restore or repair agent.py.", file=sys.stderr)
@@ -108,6 +113,14 @@ def last_good():
     return None, None
 
 
+def ask(prompt):
+    try:
+        return input(prompt).strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return "q"
+
+
 def recover():
     err = problem()
     label, good = last_good()
@@ -121,10 +134,10 @@ def recover():
     if good == current:
         print("agent.py already matches it.")
     while True:
-        choice = input("\n  1) restore it (your current agent.py is backed up first)\n"
+        choice = ask("\n  1) restore it (your current agent.py is backed up first)\n"
                        "  2) repair: run the working version with a minimal prompt to fix agent.py\n"
                        "  3) show what changed\n"
-                       "  q) quit\n> ").strip().lower()
+                       "  q) quit\n> ")
         if choice == "1":
             backup = os.path.join(STATE, time.strftime("broken-%Y%m%d-%H%M%S.py"))
             write(backup, current)
@@ -133,6 +146,9 @@ def recover():
             print("Start again with: python3 entrophy.py")
             return
         if choice == "2":
+            backup = os.path.join(STATE, time.strftime("broken-%Y%m%d-%H%M%S.py"))
+            write(backup, current)
+            print(f"Your broken copy is backed up at {os.path.relpath(backup, HOME)}.")
             repair_file = os.path.join(STATE, "repair_agent.py")
             write(repair_file, good)
             run_agent(repair_file, mark_good=lambda: None,

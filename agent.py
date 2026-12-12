@@ -21,7 +21,7 @@ except ImportError:
     pass
 
 LAUNCHER = globals().get("ENTROPHY") or {}  # set by entrophy.py
-HOME = LAUNCHER.get("home") or os.path.dirname(os.path.abspath(__file__))
+HOME = LAUNCHER.get("home") or os.environ.get("ENTROPHY_HOME") or os.path.dirname(os.path.abspath(__file__))
 AGENT_FILE = LAUNCHER.get("agent_file") or os.path.abspath(__file__)
 REPAIR = LAUNCHER.get("repair")
 TOOLS = os.path.join(HOME, "tools")
