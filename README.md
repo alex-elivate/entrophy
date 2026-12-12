@@ -35,6 +35,7 @@ version that kept these files in the project folder, the first run moves them ov
 | `--yolo` | Run commands and tools without asking first |
 | `--list` | List saved working versions of the agent |
 | `--restore N` | Go back to version N from `--list` (0 is the starting version) |
+| `--check` | Test the agent's code with one fake Gemini turn (see below) |
 | `--recover` | Restore or repair the agent after it breaks its own code (see below) |
 | `ENTROPHY_MODEL` | Gemini model to use (default `gemini-3.5-flash-lite`) |
 | `ENTROPHY_TIMEOUT` | Seconds a command or tool may run before it is stopped (default 120) |
@@ -68,9 +69,15 @@ The project has two Python files:
   edit that copy to add features.
 - `entrophy.py`: a small launcher that the agent is told never to edit.
 
-Each time the agent starts and gets a reply from Gemini, the launcher keeps a copy of it in
-`versions/good/` in the home folder (the last 10 versions). The agent is told to undo its own
-changes with these versions, never with git.
+Whenever the agent's code has changed, the launcher checks it before starting it. The check runs
+the agent in a throwaway folder against a fake Gemini, so it costs nothing and needs no network.
+The fake reply asks for a bash command, and the agent must run it, send the result back and print
+the next reply. This catches code that no longer starts and code that silently ignores tool calls.
+The agent is told to run `python3 entrophy.py --check` after every edit to itself.
+
+Versions that pass are kept in `versions/good/` in the home folder (the last 10). If a version fails,
+you get the recovery menu below, with an extra option to start it anyway. The agent is told to undo
+its own changes with these versions, never with git.
 
 To go back to an earlier version yourself:
 

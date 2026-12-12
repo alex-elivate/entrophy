@@ -10,13 +10,18 @@ told never to edit it, so it can always bring back a working agent.
   python3 entrophy.py --list       list saved working versions of the agent
   python3 entrophy.py --restore N  go back to version N from --list (0 = starting version)
   python3 entrophy.py --recover    restore or repair a broken agent
+  python3 entrophy.py --check      test the agent's code with one fake Gemini turn
 
-Each time the agent starts and gets a reply from Gemini, a copy is kept in versions/good/.
+Whenever the agent's code has changed, the launcher checks it before starting it: one fake
+Gemini reply asks for a bash command, and the agent must run it, send the result back and print
+the next reply. Only versions that pass are kept in versions/good/.
 """
-import difflib, glob, os, shutil, subprocess, sys, time, traceback
+import difflib, glob, json, os, shutil, subprocess, sys, tempfile, time, traceback
 
 SRC = os.path.dirname(os.path.abspath(__file__))  # this project: launcher + starting agent.py
 KEEP = 10
+CHECK_REPLY = "entrophy-check: text reply received"
+CHECK_TIMEOUT = 60
 LEGACY = ["memory.md", "tools", ".venv", "requirements.txt"]  # agent files kept here before
 # .env is read from both this project and the home folder, so it stays where you put it.
 
@@ -122,16 +127,115 @@ def when(path):
     return f"{n[6:10]}-{n[10:12]}-{n[12:14]} {n[15:17]}:{n[17:19]}:{n[19:21]}"
 
 
-def mark_good():
-    """The agent calls this once it has started and talked to Gemini."""
+def verified():
+    """Has this exact agent.py passed a check before?"""
+    src = read(AGENT)
+    return any(read(p) == src for p in snapshots())
+
+
+def save_working():
     src = read(AGENT)
     snaps = snapshots()
     if not snaps or read(snaps[-1]) != src:
         write(os.path.join(GOOD, f"agent-{stamp()}.py"), src)
         for old in snapshots()[:-KEEP]:
             os.remove(old)
+
+
+def mark_good():
+    """The agent calls this once it has started and talked to Gemini."""
     if os.path.exists(LAST_ERROR):
         os.remove(LAST_ERROR)
+
+
+def fake_gemini():
+    """Replace urllib's urlopen with a fake Gemini for --check: the first reply asks for a bash
+    command, every later reply is plain text. Each request is logged for check() to read."""
+    import io, urllib.request
+    log, count = os.environ["ENTROPHY_CHECK_LOG"], [0]
+
+    class Reply(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+    def urlopen(req, *args, **kwargs):
+        url = getattr(req, "full_url", str(req))
+        if ":generateContent" not in url:
+            return Reply(b'{"models": []}')
+        with open(log, "a") as f:
+            f.write(req.data.decode() + "\n")
+        count[0] += 1
+        part = ({"functionCall": {"name": "bash", "args": {"command": "echo ok > .check-ran"}}}
+                if count[0] == 1 else {"text": CHECK_REPLY})
+        return Reply(json.dumps({"candidates": [{"content": {"role": "model", "parts": [part]},
+                                                  "finishReason": "STOP"}]}).encode())
+
+    urllib.request.urlopen = urlopen
+
+
+def check(path=None):
+    """Run the agent at `path` through one fake turn in a throwaway copy of the home folder.
+    Returns None if it works, else what went wrong."""
+    path = path or AGENT
+    try:
+        compile(read(path), path, "exec")
+    except SyntaxError:
+        return traceback.format_exc(limit=0).strip()
+    with tempfile.TemporaryDirectory(prefix="entrophy-check-") as tmp:
+        shutil.copy(path, os.path.join(tmp, "agent.py"))
+        if os.path.isdir(os.path.join(HOME, "tools")):
+            shutil.copytree(os.path.join(HOME, "tools"), os.path.join(tmp, "tools"), symlinks=True)
+        if os.path.isdir(VENV):
+            os.symlink(VENV, os.path.join(tmp, ".venv"))
+        log = os.path.join(tmp, "requests.jsonl")
+        env = {k: v for k, v in os.environ.items() if k != "GOOGLE_API_KEY"}
+        env.update(ENTROPHY_HOME=tmp, ENTROPHY_CHECK_LOG=log, GEMINI_API_KEY="entrophy-check-fake-key")
+        cmd = [sys.executable, os.path.abspath(__file__), "--check-run", "--yolo"]
+        try:
+            p = subprocess.run(cmd, input="y\n" * 10, capture_output=True, text=True, cwd=tmp,
+                               env=env, timeout=CHECK_TIMEOUT, start_new_session=True)
+        except subprocess.TimeoutExpired:
+            return f"It did not finish within {CHECK_TIMEOUT}s. It may be waiting for input or stuck in a loop."
+        out = (p.stdout + p.stderr).strip()
+        requests = [json.loads(line) for line in open(log)] if os.path.exists(log) else []
+        problems = []
+        if not requests:
+            problems.append("It never called Gemini.")
+        elif not os.path.exists(os.path.join(tmp, ".check-ran")):
+            problems.append("It did not run the bash command the model asked for. "
+                            "Tool calls in replies are being ignored or failing.")
+        elif not any("functionResponse" in part for r in requests[1:]
+                     for c in r.get("contents", []) for part in c.get("parts", [])):
+            problems.append("It ran the tool but did not send the result back to the model.")
+        if requests and CHECK_REPLY not in out:
+            problems.append("It did not print the model's text reply.")
+        if p.returncode != 0:
+            problems.append(f"It exited with code {p.returncode}.")
+        if not problems:
+            return None
+        tail = "\n".join(out.splitlines()[-15:])
+        return "\n".join(problems) + (f"\n\nLast output:\n{tail}" if tail else "")
+
+
+def gate():
+    """Before starting the agent, check its code if it changed. Returns True to start it."""
+    if verified():
+        return True
+    print("The agent's code is new or changed. Checking it...", flush=True)
+    err = check()
+    if err is None:
+        save_working()
+        print("Check passed.\n")
+        return True
+    write(LAST_ERROR, err)
+    print(f"\nThe agent's code failed its check:\n  " + "\n  ".join(err.splitlines()))
+    if not sys.stdin.isatty():
+        print("\nRun `python3 entrophy.py --recover` to restore or repair the agent.")
+        sys.exit(1)
+    return recover(err, allow_start=True)
 
 
 def run_agent(path, **env):
@@ -222,8 +326,9 @@ def ask(prompt):
         return "q"
 
 
-def recover():
-    err = problem()
+def recover(err=None, allow_start=False):
+    """Recovery menu. Returns True only if the user chose to start the agent anyway."""
+    err = err or problem()
     label, good = versions()[0]
     current = read(AGENT) if os.path.exists(AGENT) else ""
     print("\nentrophy recovery\n")
@@ -235,7 +340,8 @@ def recover():
         choice = ask("\n  1) restore it (the current agent is backed up first)\n"
                      "  2) repair: run the working version with a minimal prompt to fix the agent\n"
                      "  3) show what changed\n"
-                     "  q) quit without changing anything (also Enter, exit, Ctrl-D)\n> ")
+                     + ("  4) start it anyway (this version is not saved as working)\n" if allow_start else "")
+                     + "  q) quit without changing anything (also Enter, exit, Ctrl-D)\n> ")
         if choice == "1":
             backup = replace_agent(good, "broken")
             print(f"Restored. The broken copy is saved at {backup}.")
@@ -252,14 +358,16 @@ def recover():
             print("\nRepair session ended.", "The agent still has a problem: run --recover again." if problem()
                   else "Start again with: python3 entrophy.py")
             return
+        if choice == "4" and allow_start:
+            return True
         if choice == "3":
             diff = difflib.unified_diff(good.splitlines(), current.splitlines(), "working", "agent.py", lineterm="")
             print("\n".join(diff) or "(no differences)")
         elif choice in ("q", "quit", "exit", "/exit", "/quit", ""):
             print("No changes made.")
-            return
+            return False
         else:
-            print(f"Unknown choice {choice!r}. Type 1, 2, 3 or q.")
+            print(f"Unknown choice {choice!r}. Type 1, 2, 3{', 4' if allow_start else ''} or q.")
 
 
 if __name__ == "__main__":
@@ -274,7 +382,18 @@ if __name__ == "__main__":
     elif "--restore" in args:
         i = args.index("--restore")
         restore(args[i + 1] if i + 1 < len(args) else None)
+    elif "--check-run" in args:  # internal: the child process that check() starts
+        fake_gemini()
+        run_agent(AGENT, mark_good=lambda: None)
+    elif "--check" in args:
+        i = args.index("--check")
+        target = os.path.abspath(args[i + 1]) if i + 1 < len(args) and not args[i + 1].startswith("-") else AGENT
+        err = check(target)
+        print("Check passed." if err is None else f"Check failed:\n  " + "\n  ".join(err.splitlines()))
+        if err is None and target == AGENT:
+            save_working()
+        sys.exit(0 if err is None else 1)
     elif "--recover" in args:
         recover()
-    else:
+    elif gate():
         run_agent(AGENT)
