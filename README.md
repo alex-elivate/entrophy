@@ -16,9 +16,12 @@ You need Python 3.9+ and a Google AI API key from https://aistudio.google.com/ap
 ```bash
 git clone https://github.com/alex-elivate/entrophy.git
 cd entrophy
-export GEMINI_API_KEY=your-key   # or it will prompt for one
+echo 'GEMINI_API_KEY=your-key' > .env   # or export it, or paste it when asked
 python3 entrophy.py
 ```
+
+The launcher reads `.env` from the entrophy folder at startup. Any `KEY=value` line works,
+including the options below. Values already set in your shell take priority. `.env` is git-ignored.
 
 | Option | What it does |
 | --- | --- |

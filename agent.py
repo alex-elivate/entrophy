@@ -57,7 +57,8 @@ memory.md with bash, and keep it updated as you learn more.
 Then propose a small set of tools, and build them with make_tool once the user agrees.
 A web fetch/search tool is a good first one. Prefer the Python standard library so tools run
 without installs; if a package is needed, say so and ask first. Test each tool after you build it.
-Keep secrets (API keys) in environment variables or a local .env file, never in memory.md.
+Keep secrets (API keys) in {home}/.env as KEY=value lines, never in memory.md. The launcher loads
+.env into the environment at startup, so new keys there apply on the next start.
 
 Commands and tools run without a terminal: stdin is empty and nobody can type into them.
 Never run interactive programs (input prompts, REPLs, editors, pagers, servers that wait forever).

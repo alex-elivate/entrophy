@@ -30,6 +30,24 @@ def write(path, text):
         f.write(text)
 
 
+def load_dotenv(path=os.path.join(HOME, ".env")):
+    """Read KEY=value lines from .env into the environment. Values already set win."""
+    if not os.path.exists(path):
+        return
+    for line in read(path).splitlines():
+        line = line.strip()
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = (part.strip() for part in line.split("=", 1))
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        elif " #" in value:
+            value = value.split(" #", 1)[0].rstrip()
+        os.environ.setdefault(key, value)
+
+
 def snapshots():
     return sorted(glob.glob(os.path.join(GOOD, "agent-*.py")))  # oldest first
 
@@ -130,6 +148,7 @@ def recover():
 
 
 if __name__ == "__main__":
+    load_dotenv()
     if "--recover" in sys.argv:
         recover()
     else:
