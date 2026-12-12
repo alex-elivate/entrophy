@@ -32,6 +32,18 @@ including the options below. Values already set in your shell take priority. `.e
 
 Delete `memory.md` to start over with a fresh interview.
 
+## Python packages
+
+When the agent proposes a tool, it also recommends packages that make the tool simpler or more
+reliable, such as `httpx`, `beautifulsoup4` or `ddgs`, and asks before installing them.
+
+Packages go into a virtual environment at `.venv/` in the entrophy folder, never into your system
+Python. The agent records them in `requirements.txt`. When `.venv/` exists, the launcher runs the
+agent and its tools with it.
+
+- To rebuild the environment on another machine: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
+- To start over: delete `.venv/`.
+
 ## Safety
 
 entrophy runs shell commands and code it writes itself on your machine, with your permissions.

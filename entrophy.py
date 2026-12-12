@@ -16,6 +16,7 @@ AGENT = os.path.join(HOME, "agent.py")
 STATE = os.path.join(HOME, ".entrophy")
 GOOD = os.path.join(STATE, "good")
 LAST_ERROR = os.path.join(STATE, "last_error.txt")
+VENV = os.path.join(HOME, ".venv")
 KEEP = 10
 
 
@@ -46,6 +47,20 @@ def load_dotenv(path=os.path.join(HOME, ".env")):
         elif " #" in value:
             value = value.split(" #", 1)[0].rstrip()
         os.environ.setdefault(key, value)
+
+
+def use_venv():
+    """If .venv exists, run inside it: restart with its Python and put its bin first on PATH,
+    so the agent and `#!/usr/bin/env python3` tools all see the packages installed there."""
+    bin_dir = os.path.join(VENV, "bin")
+    python = os.path.join(bin_dir, "python3")
+    if not os.path.exists(python):
+        return
+    os.environ["VIRTUAL_ENV"] = VENV
+    if not os.environ.get("PATH", "").startswith(bin_dir + os.pathsep):
+        os.environ["PATH"] = bin_dir + os.pathsep + os.environ.get("PATH", "")
+    if os.path.realpath(sys.prefix) != os.path.realpath(VENV):
+        os.execv(python, [python, os.path.abspath(__file__)] + sys.argv[1:])
 
 
 def snapshots():
@@ -165,6 +180,7 @@ def recover():
 
 if __name__ == "__main__":
     load_dotenv()
+    use_venv()
     if "--recover" in sys.argv:
         recover()
     else:

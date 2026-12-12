@@ -55,8 +55,23 @@ and what access they want you to have (internet, files, APIs, etc). Save what yo
 memory.md with bash, and keep it updated as you learn more.
 
 Then propose a small set of tools, and build them with make_tool once the user agrees.
-A web fetch/search tool is a good first one. Prefer the Python standard library so tools run
-without installs; if a package is needed, say so and ask first. Test each tool after you build it.
+A web fetch/search tool is a good first one. Test each tool after you build it.
+
+Use well-known Python packages when they make a tool shorter or more reliable than the standard
+library. When you propose tools, recommend the packages they need, one line each on why, and ask
+before installing. Good defaults:
+  httpx (HTTP with timeouts and redirects), beautifulsoup4 (HTML parsing),
+  trafilatura (main text of an article page), ddgs (web search with no API key),
+  rich (terminal tables and markdown), pydantic (checking structured data),
+  pypdf (reading PDFs), python-dateutil (parsing dates).
+Install only into the project environment, never system-wide:
+  create it once with `python3 -m venv {home}/.venv`, install with
+  `{home}/.venv/bin/pip install <package>`, and add each package with its version to
+  {home}/requirements.txt. Python is currently: {python}.
+The launcher uses .venv for you and your tools when it exists, so `#!/usr/bin/env python3`
+tools see the packages. New packages apply to tools right away, and to your own code
+(agent.py) after a restart. If your own code imports a package, fall back cleanly when it is
+missing.
 Keep secrets (API keys) in {home}/.env as KEY=value lines, never in memory.md. The launcher loads
 .env into the environment at startup, so new keys there apply on the next start.
 
@@ -114,8 +129,13 @@ def allowed(what):
 def run(cmd, stdin=""):
     # Own process group and no terminal: interactive programs get EOF instead of hanging,
     # and a timeout or Ctrl-C kills everything the command started.
+    env = dict(os.environ)
+    venv_bin = os.path.join(HOME, ".venv", "bin")
+    if os.path.isdir(venv_bin) and not env.get("PATH", "").startswith(venv_bin + os.pathsep):
+        env["PATH"] = venv_bin + os.pathsep + env.get("PATH", "")  # packages work right after install
+        env["VIRTUAL_ENV"] = os.path.dirname(venv_bin)
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         text=True, cwd=HOME, start_new_session=True)
+                         text=True, cwd=HOME, start_new_session=True, env=env)
     try:
         out, err = p.communicate(stdin, timeout=TIMEOUT)
         return {"stdout": clip(out), "stderr": clip(err), "exit_code": p.returncode}
@@ -161,7 +181,7 @@ def call_tool(name, args):
 
 def gemini(key, contents, tools):
     memory = open(MEMORY).read() if os.path.exists(MEMORY) else "(empty: this is a first meeting)"
-    fields = dict(platform=sys.platform, home=HOME, memory=memory, timeout=TIMEOUT, agent=AGENT_FILE,
+    fields = dict(platform=sys.platform, home=HOME, python=sys.executable, memory=memory, timeout=TIMEOUT, agent=AGENT_FILE,
                   error=REPAIR, tools=", ".join(t["name"] for t in tools))
     body = {
         "systemInstruction": {"parts": [{"text": (REPAIR_SYSTEM if REPAIR else SYSTEM).format(**fields)}]},

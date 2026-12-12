@@ -3,3 +3,5 @@ memory.md
 tools/
 __pycache__/
 .entrophy/
+.venv/
+requirements.txt
