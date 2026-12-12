@@ -18,7 +18,7 @@ import json, os, re, subprocess, sys, urllib.request, urllib.error, getpass
 HOME = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.join(HOME, "tools")
 MEMORY = os.path.join(HOME, "memory.md")
-MODEL = os.environ.get("ENTROPHY_MODEL", "gemini-2.5-flash")
+MODEL = os.environ.get("ENTROPHY_MODEL", "gemini-3.5-flash-lite")
 YOLO = "--yolo" in sys.argv
 MAX_OUT = 20000
 
@@ -126,14 +126,36 @@ def gemini(key, contents, tools):
         "contents": contents,
         "tools": [{"functionDeclarations": tools}],
     }
+    return api(key, f"models/{MODEL}:generateContent", body)
+
+
+def api(key, path, body=None):
     req = urllib.request.Request(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",
-        data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "x-goog-api-key": key})
+        f"https://generativelanguage.googleapis.com/v1beta/{path}",
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Content-Type": "application/json", "x-goog-api-key": key})
     try:
         with urllib.request.urlopen(req, timeout=300) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"Gemini API {e.code}: {e.read().decode()[:2000]}")
+        raw = e.read().decode()
+        try:
+            msg = json.loads(raw)["error"]["message"]
+        except Exception:
+            msg = raw[:2000]
+        if e.code == 404 and body is not None:
+            msg += "\n    models your key can use: " + ", ".join(list_models(key)) + \
+                   "\n    pick one with: ENTROPHY_MODEL=<model> python3 entrophy.py"
+        raise RuntimeError(f"Gemini API {e.code}: {msg}")
+
+
+def list_models(key):
+    try:
+        models = api(key, "models?pageSize=1000").get("models", [])
+        return [m["name"].removeprefix("models/") for m in models
+                if "generateContent" in m.get("supportedGenerationMethods", [])] or ["(none found)"]
+    except Exception as e:
+        return [f"(could not list models: {e})"]
 
 
 def main():

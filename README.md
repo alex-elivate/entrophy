@@ -9,7 +9,7 @@ It is one Python file with no dependencies. It talks to Google's Gemini API.
 
 ## Run
 
-You need Python 3.8+ and a Google AI API key from https://aistudio.google.com/apikey.
+You need Python 3.9+ and a Google AI API key from https://aistudio.google.com/apikey.
 
 ```bash
 git clone https://github.com/alex-elivate/entrophy.git
@@ -21,7 +21,7 @@ python3 entrophy.py
 | Option | What it does |
 | --- | --- |
 | `--yolo` | Run commands and tools without asking first |
-| `ENTROPHY_MODEL` | Gemini model to use (default `gemini-2.5-flash`) |
+| `ENTROPHY_MODEL` | Gemini model to use (default `gemini-3.5-flash-lite`) |
 
 Delete `memory.md` to start over with a fresh interview.
 
